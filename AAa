@@ -1,0 +1,125 @@
+(if not game:IsLoaded() then game.Loaded:Wait() end)
+
+-- Services
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlaceID = game.PlaceId
+
+-- Server hopping data
+local AllIDs = {}
+local foundAnything = ""
+
+-- Load visited servers
+pcall(function()
+    AllIDs = HttpService:JSONDecode(readfile("NotSameServers.json"))
+end)
+
+if type(AllIDs) ~= "table" then
+    AllIDs = {}
+end
+
+-- =========================
+-- 🛒 BUYER LOOP (FAST LOOP)
+-- =========================
+task.spawn(function()
+    while true do
+        task.wait(1)
+
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                
+                local shopFolder = ReplicatedStorage:FindFirstChild("PlayerShops")
+                    and ReplicatedStorage.PlayerShops:FindFirstChild(player.Name)
+
+                if shopFolder then
+                    local item = shopFolder:FindFirstChild("SellShop")
+                        and shopFolder.SellShop:FindFirstChild("Items")
+                        and shopFolder.SellShop.Items:FindFirstChild("GambitMask2")
+
+                    if item then
+                        pcall(function()
+                            ReplicatedStorage.Shared.Shop.Buy:InvokeServer(player, item)
+                        end)
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- =========================
+-- 🔁 SERVER HOP FUNCTION
+-- =========================
+local function TPReturner()
+    local Site
+
+    if foundAnything == "" then
+        Site = HttpService:JSONDecode(game:HttpGet(
+            "https://games.roblox.com/v1/games/" .. PlaceID .. "/servers/Public?sortOrder=Asc&limit=100"
+        ))
+    else
+        Site = HttpService:JSONDecode(game:HttpGet(
+            "https://games.roblox.com/v1/games/" .. PlaceID .. "/servers/Public?sortOrder=Asc&limit=100&cursor=" .. foundAnything
+        ))
+    end
+
+    if Site.nextPageCursor and Site.nextPageCursor ~= "null" then
+        foundAnything = Site.nextPageCursor
+    end
+
+    local fallbackServer = nil
+
+    for _, v in pairs(Site.data) do
+        if tonumber(v.playing) < tonumber(v.maxPlayers) then
+            local ID = tostring(v.id)
+            local isVisited = false
+
+            for _, existing in pairs(AllIDs) do
+                if ID == tostring(existing) then
+                    isVisited = true
+                    break
+                end
+            end
+
+            if not fallbackServer then
+                fallbackServer = ID
+            end
+
+            if not isVisited then
+                table.insert(AllIDs, ID)
+
+                pcall(function()
+                    writefile("NotSameServers.json", HttpService:JSONEncode(AllIDs))
+                end)
+
+                TeleportService:TeleportToPlaceInstance(PlaceID, ID, LocalPlayer)
+                return
+            end
+        end
+    end
+
+    -- Force hop if all visited
+    if fallbackServer then
+        AllIDs = {}
+
+        pcall(function()
+            writefile("NotSameServers.json", "[]")
+        end)
+
+        TeleportService:TeleportToPlaceInstance(PlaceID, fallbackServer, LocalPlayer)
+    end
+end
+
+-- =========================
+-- 🌍 HOP LOOP (SLOW LOOP)
+-- =========================
+task.spawn(function()
+    while true do
+        task.wait(10) -- IMPORTANT: gives buyer time to work
+        pcall(TPReturner)
+    end
+end)
